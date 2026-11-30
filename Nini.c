@@ -695,7 +695,8 @@ static void move_cursor(int key) {
         if (key == KEY_ARROW_UP && E.cy > 0)
             E.cy--;
 
-        if (key == KEY_ARROW_DOWN && E.cy < E.row_count)
+        if (key == KEY_ARROW_DOWN &&
+            E.cy < E.row_count - (E.ends_with_newline ? 0 : 1))
             E.cy++;
 
         row = E.cy < E.row_count ? &E.rows[E.cy] : NULL;
@@ -723,7 +724,8 @@ static void move_cursor(int key) {
         case KEY_ARROW_RIGHT:
             if (row && E.cx < row->length) {
                 E.cx++;
-            } else if (row && E.cx == row->length) {
+            } else if (row && E.cx == row->length &&
+                       (E.cy < E.row_count - 1 || E.ends_with_newline)) {
                 E.cy++;
                 E.cx = 0;
             }
@@ -1119,32 +1121,68 @@ static int save_file(void) {
 
 static int find_match(const char *query,
                       int start_row,
+                      int start_column,
                       int direction,
                       int *found_row,
                       int *found_column) {
     if (!query || !*query || E.row_count == 0)
         return 0;
 
-    int length = E.row_count;
+    int query_length = (int)strlen(query);
+    int row = start_row;
 
-    for (int step = 0; step < length; step++) {
-        int row_index = (start_row + direction * step) % length;
+    if (row < 0)
+        row = 0;
+    if (row >= E.row_count)
+        row = E.row_count - 1;
 
-        if (row_index < 0)
-            row_index += length;
+    for (int step = 0; step < E.row_count; step++) {
+        EditorRow *current = &E.rows[row];
+        int last = current->render_length - query_length;
 
-        char *match = strstr(E.rows[row_index].render, query);
-
-        if (match) {
-            *found_row = row_index;
-
-            *found_column = render_x_to_cursor(
-                &E.rows[row_index],
-                (int)(match - E.rows[row_index].render)
-            );
-
-            return 1;
+        if (last >= 0) {
+            if (step == 0) {
+                if (direction > 0) {
+                    int first = start_column;
+                    if (first < 0) first = 0;
+                    for (int col = first; col <= last; col++) {
+                        if (memcmp(current->render + col, query, (size_t)query_length) == 0) {
+                            *found_row = row;
+                            *found_column = render_x_to_cursor(current, col);
+                            return 1;
+                        }
+                    }
+                } else {
+                    int first = start_column;
+                    if (first > last) first = last;
+                    for (int col = first; col >= 0; col--) {
+                        if (memcmp(current->render + col, query, (size_t)query_length) == 0) {
+                            *found_row = row;
+                            *found_column = render_x_to_cursor(current, col);
+                            return 1;
+                        }
+                    }
+                }
+            } else if (direction > 0) {
+                for (int col = 0; col <= last; col++) {
+                    if (memcmp(current->render + col, query, (size_t)query_length) == 0) {
+                        *found_row = row;
+                        *found_column = render_x_to_cursor(current, col);
+                        return 1;
+                    }
+                }
+            } else {
+                for (int col = last; col >= 0; col--) {
+                    if (memcmp(current->render + col, query, (size_t)query_length) == 0) {
+                        *found_row = row;
+                        *found_column = render_x_to_cursor(current, col);
+                        return 1;
+                    }
+                }
+            }
         }
+
+        row = (row + direction + E.row_count) % E.row_count;
     }
 
     return 0;
@@ -1191,15 +1229,17 @@ static void prompt_search(void) {
 
         if (key == KEY_ARROW_DOWN || key == KEY_ARROW_UP) {
             if (used > 0) {
-                int start = found
-                    ? (found_row + (key == KEY_ARROW_DOWN ? 1 : -1)
-                       + E.row_count) % E.row_count
-                    : E.cy;
+                int direction = key == KEY_ARROW_DOWN ? 1 : -1;
+                int start_row = found ? found_row : E.cy;
+                int start_column = found
+                    ? found_column + (direction > 0 ? 1 : -1)
+                    : E.cx;
 
                 if (find_match(
                         query,
-                        start,
-                        1,
+                        start_row,
+                        start_column,
+                        direction,
                         &found_row,
                         &found_column
                     )) {
@@ -1230,6 +1270,7 @@ static void prompt_search(void) {
             if (find_match(
                     query,
                     E.cy,
+                    E.cx,
                     1,
                     &found_row,
                     &found_column
@@ -1527,8 +1568,11 @@ static int process_keypress(void) {
             if (E.cy < 0)
                 E.cy = 0;
 
-            if (E.cy > E.row_count)
-                E.cy = E.row_count;
+            int max_row = E.row_count - (E.ends_with_newline ? 0 : 1);
+            if (max_row < 0)
+                max_row = 0;
+            if (E.cy > max_row)
+                E.cy = max_row;
 
             if (E.cy < E.row_count &&
                 E.cx > E.rows[E.cy].length) {
