@@ -1232,8 +1232,10 @@ static void prompt_search(void) {
                 int direction = key == KEY_ARROW_DOWN ? 1 : -1;
                 int start_row = found ? found_row : E.cy;
                 int start_column = found
-                    ? found_column + (direction > 0 ? 1 : -1)
-                    : E.cx;
+                    ? cursor_to_render_x(&E.rows[found_row], found_column)
+                      + (direction > 0 ? 1 : -1)
+                    : (E.cy < E.row_count
+                       ? cursor_to_render_x(&E.rows[E.cy], E.cx) : 0);
 
                 if (find_match(
                         query,
@@ -1270,7 +1272,8 @@ static void prompt_search(void) {
             if (find_match(
                     query,
                     E.cy,
-                    E.cx,
+                    E.cy < E.row_count
+                        ? cursor_to_render_x(&E.rows[E.cy], E.cx) : 0,
                     1,
                     &found_row,
                     &found_column
